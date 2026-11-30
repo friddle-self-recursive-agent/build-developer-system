@@ -45,6 +45,14 @@ const logDir = '/home/friddle/logs'
 mkdirSync(logDir, { recursive: true })
 const log = join(logDir, `service-${tag}.log`)
 const promptFile = `/home/friddle/.dsh/service-session-${tag}.md`
+// #198 上下文注入（2026-11-30 用户令「每一次 agent 执行都用 RAG 装配上下文」）：
+// cored spawn 桥随载荷的 contextPack.prompt（六维装配段）作为首段注入——agent 开工即带
+// 相关文档锚/docType 概念/规则文档/历史记忆/工具目录。
+const cp = p.contextPack && typeof p.contextPack === 'object' ? p.contextPack : null
+const cpLines = cp && String(cp.prompt || '').trim() ? [
+  '—— 装配上下文（RAG 检索·开工先读，相关以锚为准）——',
+  String(cp.prompt),
+].join('\n') : ''
 const briefLines = brief ? [
   '—— 输入实体（contextPassing 字段的真内容，按此执行勿再探索）——',
   brief.planItem ? `计划项：${JSON.stringify(brief.planItem)}` : '',
@@ -53,6 +61,7 @@ const briefLines = brief ? [
   brief.merge ? `交叉汇总：${brief.merge}` : '',
 ].filter(Boolean).join('\n') : ''
 const prompt = [
+  cpLines,
   `[service 执行会话] workflow=${wf} run=#${run} node=${node} service=${svc} op=${op}`,
   role ? `permissionRole=${role}（P7 权限随文档——Role/developer-system-ops|deploy-system-ops 同族）` : '',
   agent ? `agent 锚=${agent}（ServiceDesc.instances.agentRefs）` : '',
@@ -67,7 +76,7 @@ const prompt = [
 ].filter(Boolean).join('\n')
 writeFileSync(promptFile, prompt + '\n', 'utf8')
 
-console.error(`[service-session] spawn dsh core-headless wf=${wf} run=${run} node=${node} service=${svc} op=${op} agent=${agent} job=${job ? 'yes' : 'no'} brief=${brief ? 'yes' : 'no'} log=${log}`)
+console.error(`[service-session] spawn dsh core-headless wf=${wf} run=${run} node=${node} service=${svc} op=${op} agent=${agent} job=${job ? 'yes' : 'no'} brief=${brief ? 'yes' : 'no'} ctxPack=${cp ? 'yes' : 'no'} log=${log}`)
 const logFd = openSync(log, 'a')
 // 权限档（2026-11-28 E2E 活体缺口——job 作业需要 shell：git/worktree/go build/commit）：
 // 对齐 task-agent-runner.mjs 同契约缺省 danger-full-access（default-dsh-agent/v1 契约显式
