@@ -25,3 +25,16 @@
 ## service.yaml
 
 `service.yaml` 按 `common_bussiness_system` 的 `SystemImport` 标准布局声明 `origin.repo` / `scope` / `domains`，并与 builtin Desc/Impl 对账。
+
+## 宿主会话执行脚本补录（2026-11-30 主 agent，#140 验收补充）
+
+auto-chain 首轮映射的是 connectors/dsh；developer-system 的**会话执行宿主**（dsh 桥拉起的单轮会话宿主命令）一直是部署侧未版本化孤儿文件，本提交首次入库，sha256 与部署侧逐一核对：
+
+| 文件 | 部署侧 sha256（前 16） |
+|---|---|
+| service-session.sh | 4d072ba4ea6ac74b |
+| service-session.mjs | 07e369ece44993b9 |
+| task-spawn.sh | 62a89a5c1e59045a |
+| ignite-loop.sh | c4199c4be0a724dd |
+
+ownerRefs: core_design/systems/builtin/developer-system；部署侧 /home/friddle/bin 改为从本仓 pin 拉取（后续 follow-up：部署脚本指 submodule 路径）。
