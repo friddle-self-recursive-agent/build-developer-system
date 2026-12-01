@@ -108,16 +108,30 @@ const permMode = String(p.permissionMode || 'danger-full-access')
 startHeartbeat(`service:wf-${wf}:run-${run}:${node}`, log)
 // 2026-12-01 修复：spawnSync 阻塞事件循环——setInterval 心跳永不触发（进度外显失效根因）。
 // 改异步 spawn+await：心跳线程在会话执行期间照常拍。
-const code = await new Promise((resolve) => {
-  // 2026-12-01 修复（sybran 秒退根因）：stdin pipe+write 在 core-headless 早期初始化窗口
-  // 被吞（LLM 未启动即 exit1，dsh 对 pipe stdin 的交互检测/读法有缺陷）——改文件重定向
-  // fd0，与人工验证路径（prompt < file）同形。
+// 2026-12-01 修复（模型故障重试 + 分类，用户令「模型请求没有重试吗？模型crash没有event吗？」）：
+// ① 退出码≠0 且日志含模型侧故障词形（400/402/429/5xx/quota/rate limit/ECONNRESET/timeout/
+//    model_not_found）→ 退避重试（15s/45s，最多 3 次）；非模型故障（真业务失败）不重试不掩盖；
+// ② 重试尽仍失败 → modelFailure 分类随完成信号上抛（引擎 run 投影示「模型故障」非裸 exit1）。
+const MODEL_FAIL_RE = /INVALID_REQUEST|invalid_request_error|HTTP 40[023]|429|402|quota|usage limit|rate limit|insufficient|ECONNRESET|ETIMEDOUT|socket hang up|model_not_found|knows no model/i
+let modelFailure = ''
+let code = 1
+for (let attempt = 1; attempt <= 3; attempt++) {
   const promptFd = openSync(promptFile, 'r')
-  const child = spawn('dsh', ['--profile', 'core-headless', '--permission-mode', permMode, '--approval-policy', 'never', '-'], {
-    stdio: [promptFd, logFd, logFd],
+  code = await new Promise((resolve) => {
+    const child = spawn('dsh', ['--profile', 'core-headless', '--permission-mode', permMode, '--approval-policy', 'never', '-'], {
+      stdio: [promptFd, logFd, logFd],
+    })
+    child.on('exit', (c) => resolve(c == null ? 1 : c))
   })
-  child.on('exit', (c) => resolve(c == null ? 1 : c))
-})
+  if (code === 0) { modelFailure = ''; break }
+  let tail = ''
+  try { tail = readFileSync(log, 'utf8').split("\n").slice(-40).join("\n") } catch {}
+  if (!MODEL_FAIL_RE.test(tail)) break
+  const m = tail.match(MODEL_FAIL_RE)
+  modelFailure = m ? m[0] : "模型故障"
+  console.error(`[service-session] 模型故障 attempt=${attempt}/3：${modelFailure}`)
+  if (attempt < 3) await new Promise((r) => setTimeout(r, attempt === 1 ? 15000 : 45000))
+}
 console.error(`[service-session] 会话退出 code=${code}（发布完成信号）`)
 
 // 判定词提取（2026-11-28 分叉裁决）：扫会话日志尾 [decision:词] 标记（最后者胜）。
@@ -139,6 +153,7 @@ const level = code === 0 ? 'info' : 'error'
 const body = {
   type: 'ServiceSessionCompleted',
   decision: decision || undefined,
+  modelFailure: modelFailure || undefined,
   involved: `Workflow/global/${wf}`,
   run: Number(run) || 0,
   level,
