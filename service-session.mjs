@@ -109,11 +109,13 @@ startHeartbeat(`service:wf-${wf}:run-${run}:${node}`, log)
 // 2026-12-01 修复：spawnSync 阻塞事件循环——setInterval 心跳永不触发（进度外显失效根因）。
 // 改异步 spawn+await：心跳线程在会话执行期间照常拍。
 const code = await new Promise((resolve) => {
+  // 2026-12-01 修复（sybran 秒退根因）：stdin pipe+write 在 core-headless 早期初始化窗口
+  // 被吞（LLM 未启动即 exit1，dsh 对 pipe stdin 的交互检测/读法有缺陷）——改文件重定向
+  // fd0，与人工验证路径（prompt < file）同形。
+  const promptFd = openSync(promptFile, 'r')
   const child = spawn('dsh', ['--profile', 'core-headless', '--permission-mode', permMode, '--approval-policy', 'never', '-'], {
-    stdio: ['pipe', logFd, logFd],
+    stdio: [promptFd, logFd, logFd],
   })
-  child.stdin.write(readFileSync(promptFile))
-  child.stdin.end()
   child.on('exit', (c) => resolve(c == null ? 1 : c))
 })
 console.error(`[service-session] 会话退出 code=${code}（发布完成信号）`)
