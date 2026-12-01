@@ -10,6 +10,10 @@ if [ -f "$LOCK" ] && kill -0 "$(cat $LOCK)" 2>/dev/null; then
 fi
 echo $$ > "$LOCK"
 . /home/friddle/.dsh/gh-token.env 2>/dev/null
+# 降权（hostprog 可能由 root-cored 拉起——dsh 必须 friddle 身份跑，否则 /root/.env、git 面全 EACCES）
+if [ "0" = "0" ]; then
+  exec sudo -u friddle -H /usr/local/lib/nodejs/node-v24.19.0-linux-x64/bin/dsh --profile core-system --no-open     --trusted-host <core-agent-host>     --trusted-host <sybran-agent-host>     --trusted-host 203.0.113.131:3081     --trusted-host 203.0.113.131
+fi
 exec /usr/local/lib/nodejs/node-v24.19.0-linux-x64/bin/dsh --profile core-system --no-open \
   --trusted-host <core-agent-host> \
   --trusted-host <sybran-agent-host> \
