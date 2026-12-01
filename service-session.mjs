@@ -76,12 +76,36 @@ const prompt = [
 ].filter(Boolean).join('\n')
 writeFileSync(promptFile, prompt + '\n', 'utf8')
 
+// Exec 进度外显（2026-12-01 用户令「长执行无进度外显→修复」）：30s 心跳线程——读会话日志尾行
+// 摘要为 LastAction，POST /v1/sessions/heartbeat（LongTask 声明=有进展不判停滞）；
+// /v1/sessions 与 run 抽屉据此展示「执行到哪一步」。会话退出即停线程。
+const HB_URL = (process.env.CORE_SYSTEM_ADDR || 'http://127.0.0.1:36711').replace(/\/$/, '') + '/v1/sessions/heartbeat'
+let hbTimer = null
+function startHeartbeat(sessAnchor, logPath) {
+  hbTimer = setInterval(() => {
+    try {
+      let tail = ''
+      try {
+        const lines = readFileSync(logPath).toString().split('\n').filter(l => l.trim())
+        tail = (lines[lines.length - 1] || '').slice(0, 120)
+      } catch {}
+      if (!tail) return
+      const body = JSON.stringify({
+        sessionId: sessAnchor, phase: 'tool-call', lastAction: tail,
+        taskName: `wf=${wf} run=${run} op=${op}`, longTask: true, source: 'session',
+      })
+      fetch(HB_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }).catch(() => {})
+    } catch {}
+  }, 30000)
+  hbTimer.unref?.()
+}
 console.error(`[service-session] spawn dsh core-headless wf=${wf} run=${run} node=${node} service=${svc} op=${op} agent=${agent} job=${job ? 'yes' : 'no'} brief=${brief ? 'yes' : 'no'} ctxPack=${cp ? 'yes' : 'no'} log=${log}`)
 const logFd = openSync(log, 'a')
 // 权限档（2026-11-28 E2E 活体缺口——job 作业需要 shell：git/worktree/go build/commit）：
 // 对齐 task-agent-runner.mjs 同契约缺省 danger-full-access（default-dsh-agent/v1 契约显式
 // 配置缺省词形）——approval-policy never 下无 permission-mode=全部拒权，会话诚实阻塞。
 const permMode = String(p.permissionMode || 'danger-full-access')
+startHeartbeat(`service:wf-${wf}:run-${run}:${node}`, log)
 const r = spawnSync('dsh', ['--profile', 'core-headless', '--permission-mode', permMode, '--approval-policy', 'never', '-'], {
   input: readFileSync(promptFile),
   stdio: ['pipe', logFd, logFd],
@@ -101,6 +125,7 @@ let addr = ''
 try { addr = readFileSync('/home/friddle/.dsh/cored.addr', 'utf8').trim() } catch {}
 if (!addr) {
   console.error('[service-session] cored.addr 缺席——完成信号不可发布（run 保持挂起，缺口可见）')
+  if (hbTimer) clearInterval(hbTimer)
   process.exit(code === 0 ? 0 : 1)
 }
 const level = code === 0 ? 'info' : 'error'
