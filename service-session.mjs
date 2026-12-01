@@ -10,7 +10,7 @@
 //   ③ 退出后经 cored 注入面发布 ServiceSessionCompleted（involved=Workflow/global/<wf>，
 //      run 定向；exit≠0 → level=error=失败退出不续行；cored addr 随重启轮换→现读
 //      ~/.dsh/cored.addr；subject=builtin-user+global/admin 文档面主体）。
-import { spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { readFileSync, writeFileSync, mkdirSync, openSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -106,11 +106,16 @@ const logFd = openSync(log, 'a')
 // 配置缺省词形）——approval-policy never 下无 permission-mode=全部拒权，会话诚实阻塞。
 const permMode = String(p.permissionMode || 'danger-full-access')
 startHeartbeat(`service:wf-${wf}:run-${run}:${node}`, log)
-const r = spawnSync('dsh', ['--profile', 'core-headless', '--permission-mode', permMode, '--approval-policy', 'never', '-'], {
-  input: readFileSync(promptFile),
-  stdio: ['pipe', logFd, logFd],
+// 2026-12-01 修复：spawnSync 阻塞事件循环——setInterval 心跳永不触发（进度外显失效根因）。
+// 改异步 spawn+await：心跳线程在会话执行期间照常拍。
+const code = await new Promise((resolve) => {
+  const child = spawn('dsh', ['--profile', 'core-headless', '--permission-mode', permMode, '--approval-policy', 'never', '-'], {
+    stdio: ['pipe', logFd, logFd],
+  })
+  child.stdin.write(readFileSync(promptFile))
+  child.stdin.end()
+  child.on('exit', (c) => resolve(c == null ? 1 : c))
 })
-const code = r.status == null ? 1 : r.status
 console.error(`[service-session] 会话退出 code=${code}（发布完成信号）`)
 
 // 判定词提取（2026-11-28 分叉裁决）：扫会话日志尾 [decision:词] 标记（最后者胜）。
